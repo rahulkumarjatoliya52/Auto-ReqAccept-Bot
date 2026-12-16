@@ -20,6 +20,7 @@ from .services.uptime import self_ping, wait_for_stop, watchdog
 from .storage.channel_backup import ChannelBackup
 from .storage.mongo import Database
 from .storage.users import UserStore
+from .templates import preload_media
 
 if TYPE_CHECKING:
     from .handlers.broadcast import Broadcast
@@ -111,6 +112,7 @@ async def run(cfg: Config) -> int:
         await bot.users.save()  # store what was merged right away
         bot.spawn(bot.users.run_forever(cfg.backup_interval))
 
+        await preload_media(bot, {"START_PHOTO": cfg.start_photo, "WELCOME_PHOTO": cfg.welcome_photo})
         await set_command_menus(bot)
         await bot.api.send_log(
             cfg.log_channel, f"🤖 <b>@{me.username}</b> started · v{__version__}"

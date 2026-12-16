@@ -209,7 +209,7 @@ Set at least one of `DB_URL` and `LOG_CHANNEL`. Both is safest.
 | `ALLOWED_CHATS` | *all* | Chat IDs to handle (start with `-100`). Empty means every chat where the bot is an admin |
 | `SEND_WELCOME` | `true` | Send the welcome DM |
 | `WELCOME_TEXT` | *built-in* | Welcome message, see [formatting](#%EF%B8%8F-message-formatting) |
-| `WELCOME_PHOTO` | *none* | Image URL, Telegram `file_id` or local file path |
+| `WELCOME_PHOTO` | *none* | Link of a channel post with the photo or GIF, a direct image URL, a Telegram `file_id` or a local file path. See [photos](#-photos) |
 | `WELCOME_BUTTONS` | *none* | Buttons under the welcome message |
 
 ### `/start` message
@@ -217,7 +217,7 @@ Set at least one of `DB_URL` and `LOG_CHANNEL`. Both is safest.
 | Variable | Default | Description |
 | :-- | :-: | :-- |
 | `START_TEXT` | *built-in* | Reply to `/start` |
-| `START_PHOTO` | *none* | Image URL, Telegram `file_id` or local file path |
+| `START_PHOTO` | *none* | Same as `WELCOME_PHOTO` |
 | `START_BUTTONS` | *none* | Buttons under the `/start` message |
 
 ### Extras
@@ -255,6 +255,19 @@ Texts accept **HTML** (`<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<a href="…">`, `
 WELCOME_TEXT=👋 <b>Hi {mention}!</b>\n\nWelcome to <b>{title}</b> 🎉\n<i>Tap below to explore more.</i>
 WELCOME_BUTTONS=📢 Updates - https://t.me/your_channel | 💬 Support - https://t.me/your_support\n🌐 Website - https://example.com
 ```
+
+### 📸 Photos
+
+The easiest way to add a photo (or a GIF or video) to the welcome or `/start` message:
+
+1. Post it in a channel where the bot is a member, for example your `LOG_CHANNEL`.
+2. Copy the post's link (*Copy Post Link*), such as `https://t.me/c/1234567890/45`.
+3. Paste that link into `START_PHOTO` or `WELCOME_PHOTO`.
+
+The bot checks the link at start-up and logs `START_PHOTO: using the media from …`, or a warning that says what to fix. A direct image URL (ending in `.jpg` or `.png`) works too. A web page such as a Google Drive or Imgur page doesn't.
+
+> [!NOTE]
+> A caption can be at most 1,024 characters. With a longer text, the message is sent without the photo.
 
 ## 🤖 Commands
 
