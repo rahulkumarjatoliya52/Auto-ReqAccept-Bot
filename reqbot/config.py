@@ -1,0 +1,196 @@
+"""Settings, read from environment variables (or a local ``.env`` file).
+
+Nothing user-facing is hard-coded elsewhere: texts, photos, buttons, admins and
+behaviour switches all come from here. See ``.env.example`` for every variable.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+# Load a local .env file if there is one. Variables already set in the real
+# environment (Koyeb, Heroku, Docker…) always win over the file.
+load_dotenv(override=False)
+
+# A keyboard is a list of rows; a row is a list of (text, url) buttons.
+Keyboard = tuple[tuple[tuple[str, str], ...], ...]
+
+DEFAULT_START_TEXT = (
+    "👋 <b>Hello {mention}!</b>\n\n"
+    "Welcome to <b>{bot_name}</b>. Requests to join our channels are approved "
+    "automatically, so just tap a join link and you're in."
+)
+
+DEFAULT_WELCOME_TEXT = "👋 <b>Hi {mention}!</b>\n\nWelcome to <b>{title}</b> 🎉"
+
+_TRUE = {"1", "true", "yes", "y", "on"}
+_FALSE = {"0", "false", "no", "n", "off"}
+_BUTTON_URL = re.compile(r"^(https?|tg)://\S+$", re.IGNORECASE)
+
+
+class ConfigError(RuntimeError):
+    """A required setting is missing or a value is malformed."""
+
+
+def _raw(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def _required(name: str) -> str:
+    value = _raw(name)
+    if not value:
+        raise ConfigError(f"{name} is required but not set.")
+    return value
+
+
+def _int(name: str, default: int | None = None, *, required: bool = False) -> int | None:
+    raw = _required(name) if required else _raw(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a whole number, got {raw!r}.") from None
+
+
+def _float(name: str, default: float) -> float:
+    raw = _raw(name)
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a number, got {raw!r}.") from None
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = _raw(name).lower()
+    if not raw:
+        return default
+    if raw in _TRUE:
+        return True
+    if raw in _FALSE:
+        return False
+    raise ConfigError(f"{name} must be true or false, got {raw!r}.")
+
+
+def _id_list(name: str, *, required: bool = False) -> tuple[int, ...]:
+    raw = _required(name) if required else _raw(name)
+    try:
+        return tuple(int(part) for part in re.split(r"[\s,]+", raw) if part)
+    except ValueError:
+        raise ConfigError(
+            f"{name} must be numeric Telegram IDs separated by spaces or commas, got {raw!r}."
+        ) from None
+
+
+def _text(*names: str, default: str = "") -> str:
+    """First non-empty variable among ``names``; a typed ``\\n`` becomes a line break."""
+    for name in names:
+        raw = _raw(name)
+        if raw:
+            return raw.replace("\\n", "\n")
+    return default
+
+
+def parse_buttons(raw: str, name: str = "buttons") -> Keyboard:
+    """Parse ``Text - URL | Text - URL`` rows, one row per line.
+
+    ``\\n`` (typed or real) starts a new row, ``|`` separates buttons in a row,
+    and the last `` - `` in each button separates its text from its URL.
+    """
+    rows = []
+    for line in raw.replace("\\n", "\n").splitlines():
+        row = []
+        for chunk in line.split("|"):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            text, sep, url = chunk.rpartition(" - ")
+            text, url = text.strip(), url.strip()
+            if not sep or not text or not _BUTTON_URL.match(url):
+                raise ConfigError(
+                    f"{name}: can't read button {chunk!r}. "
+                    "Use 'Text - https://link', separate buttons with '|' and rows with '\\n'."
+                )
+            row.append((text, url))
+        if row:
+            rows.append(tuple(row))
+    return tuple(rows)
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    # Telegram
+    api_id: int
+    api_hash: str
+    bot_token: str
+    admins: tuple[int, ...]
+    # Database
+    db_url: str
+    db_name: str
+    # Join requests
+    auto_approve: bool
+    approve_delay: int
+    allowed_chats: tuple[int, ...]
+    send_welcome: bool
+    welcome_text: str
+    welcome_photo: str
+    welcome_buttons: Keyboard
+    # /start
+    start_text: str
+    start_photo: str
+    start_buttons: Keyboard
+    # Extras
+    log_channel: int | None
+    broadcast_delay: float
+    web_server: bool
+    port: int
+    log_level: str
+
+    @classmethod
+    def from_env(cls) -> Config:
+        approve_delay = _int("APPROVE_DELAY", 0)
+        broadcast_delay = _float("BROADCAST_DELAY", 0.05)
+        port = _int("PORT", 8000)
+        log_level = (_raw("LOG_LEVEL") or "INFO").upper()
+
+        if approve_delay < 0:
+            raise ConfigError("APPROVE_DELAY can't be negative.")
+        if broadcast_delay < 0:
+            raise ConfigError("BROADCAST_DELAY can't be negative.")
+        if not 1 <= port <= 65535:
+            raise ConfigError(f"PORT must be between 1 and 65535, got {port}.")
+        if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
+            raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR.")
+
+        return cls(
+            api_id=_int("API_ID", required=True),
+            api_hash=_required("API_HASH"),
+            bot_token=_required("BOT_TOKEN"),
+            admins=_id_list("ADMINS", required=True),
+            db_url=_required("DB_URL"),
+            db_name=_raw("DB_NAME") or "Cluster0",
+            auto_approve=_bool("AUTO_APPROVE", True),
+            approve_delay=approve_delay,
+            allowed_chats=_id_list("ALLOWED_CHATS"),
+            send_welcome=_bool("SEND_WELCOME", True),
+            # WELCOME_MSG and default_text are the names v1 used; still accepted.
+            welcome_text=_text(
+                "WELCOME_TEXT", "WELCOME_MSG", "default_text", default=DEFAULT_WELCOME_TEXT
+            ),
+            welcome_photo=_raw("WELCOME_PHOTO"),
+            welcome_buttons=parse_buttons(_raw("WELCOME_BUTTONS"), "WELCOME_BUTTONS"),
+            start_text=_text("START_TEXT", default=DEFAULT_START_TEXT),
+            start_photo=_raw("START_PHOTO"),
+            start_buttons=parse_buttons(_raw("START_BUTTONS"), "START_BUTTONS"),
+            log_channel=_int("LOG_CHANNEL"),
+            broadcast_delay=broadcast_delay,
+            web_server=_bool("WEB_SERVER", True),
+            port=port,
+            log_level=log_level,
+        )

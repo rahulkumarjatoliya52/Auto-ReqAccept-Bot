@@ -1,0 +1,106 @@
+"""The bot client and its start-up / shut-down sequence."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Coroutine
+from typing import TYPE_CHECKING, Any
+
+from pyrogram import Client, idle
+from pyrogram.enums import ParseMode
+
+from . import __version__
+from .botapi import BotAPI
+from .config import Config
+from .database import Database
+
+if TYPE_CHECKING:
+    from .broadcast import Broadcast
+
+log = logging.getLogger(__name__)
+
+
+class ReqBot(Client):
+    """A Pyrogram client that also carries the bot's config, database and helpers."""
+
+    def __init__(self, cfg: Config) -> None:
+        super().__init__(
+            name="reqbot",
+            api_id=cfg.api_id,
+            api_hash=cfg.api_hash,
+            bot_token=cfg.bot_token,
+            # HTML and Markdown together, so templates written for v1 (**bold**) still work.
+            parse_mode=ParseMode.DEFAULT,
+        )
+        self.cfg = cfg
+        self.db = Database(cfg.db_url, cfg.db_name)
+        self.api = BotAPI(cfg.bot_token)
+        self.started_at = time.monotonic()
+        self.broadcast: Broadcast | None = None
+        self._background: set[asyncio.Task] = set()
+
+    def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
+        """Run ``coro`` in the background, keeping a reference so it isn't garbage-collected."""
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        return task
+
+    async def cancel_background(self) -> None:
+        for task in list(self._background):
+            task.cancel()
+        await asyncio.gather(*self._background, return_exceptions=True)
+
+
+async def set_command_menus(bot: ReqBot) -> None:
+    """Show /start to everyone and the admin commands to admins only."""
+    public = [{"command": "start", "description": "Start the bot"}]
+    admin = public + [
+        {"command": "stats", "description": "Users and bot status"},
+        {"command": "broadcast", "description": "Reply to a message to send it to all users"},
+        {"command": "cancel", "description": "Stop the running broadcast"},
+    ]
+    await bot.api.call("setMyCommands", commands=public)
+    for admin_id in bot.cfg.admins:
+        result = await bot.api.call(
+            "setMyCommands", commands=admin, scope={"type": "chat", "chat_id": admin_id}
+        )
+        if not result.get("ok"):
+            # Usually means this admin hasn't opened the bot yet.
+            log.info("Admin menu not set for %s: %s", admin_id, result.get("description"))
+
+
+async def run(cfg: Config) -> None:
+    from .handlers import register_handlers
+    from .web import start_web_server
+
+    bot = ReqBot(cfg)
+    register_handlers(bot)
+    web_runner = None
+
+    try:
+        # Start the health check first so the hosting platform sees the service as up.
+        if cfg.web_server:
+            web_runner = await start_web_server(bot, cfg.port)
+        await bot.db.connect()
+        log.info("Connected to MongoDB (database %r).", cfg.db_name)
+        await bot.api.open()
+        await bot.start()
+        me = bot.me
+        log.info("Bot @%s is online (v%s).", me.username, __version__)
+        await set_command_menus(bot)
+        await bot.api.send_log(
+            cfg.log_channel, f"🤖 <b>@{me.username}</b> started · v{__version__}"
+        )
+        await idle()
+    finally:
+        log.info("Shutting down…")
+        await bot.cancel_background()
+        if bot.is_connected:
+            await bot.stop()
+        if web_runner:
+            await web_runner.cleanup()
+        await bot.api.close()
+        await bot.db.close()

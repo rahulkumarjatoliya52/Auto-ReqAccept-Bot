@@ -1,15 +1,29 @@
 {
-    "name": "Auto-ReqAccept-Bot",
-    "description": "This Is A Telegram For Automatically Accept Chat Join Request With Broadcast &amp; Users Database Feature",
-    "keywords": ["telegram", "AutoRequestAccept", "Bot"],
-    "repository": "https://github.com/MrMKN/Auto-ReqAccept-Bot",
-    "env": {
-        "API_ID": {"description": "Goto https://my.telegram.org To Obtain This."},
-        "API_HASH": {"description": "Goto https://my.telegram.org To Obtain This"},
-        "API_HASH": {"description": "Goto https://my.telegram.org To Obtain This"},
-        "BOT_TOKEN": {"description": "Get The Bot Token From https://telegram.dog/BotFather"},
-        "ADMINS": {"description": "Your Telegram ID form @Tgraph_Multi_Bot click /id in this bot"},
-        "DB_URL": {"description": "MongoDB URI For https://mongodb.com"}
-    },
-    "buildpacks": [{"url": "heroku/python"}]
+  "name": "Auto Request Accept Bot",
+  "description": "Telegram bot that auto-approves channel and group join requests, greets every member and broadcasts to all users.",
+  "keywords": ["telegram", "bot", "join-request", "auto-approve", "broadcast", "pyrogram", "mongodb"],
+  "repository": "https://github.com/rahulkumarjatoliya52/Auto-ReqAccept-Bot",
+  "buildpacks": [{ "url": "heroku/python" }],
+  "formation": { "web": { "quantity": 1, "size": "basic" } },
+  "env": {
+    "API_ID": { "description": "App api_id from https://my.telegram.org", "required": true },
+    "API_HASH": { "description": "App api_hash from https://my.telegram.org", "required": true },
+    "BOT_TOKEN": { "description": "Bot token from @BotFather", "required": true },
+    "ADMINS": { "description": "Admin Telegram user IDs, separated by spaces", "required": true },
+    "DB_URL": { "description": "MongoDB connection string", "required": true },
+    "DB_NAME": { "description": "MongoDB database name", "value": "Cluster0", "required": false },
+    "AUTO_APPROVE": { "description": "Approve join requests automatically (true/false)", "value": "true", "required": false },
+    "APPROVE_DELAY": { "description": "Seconds to wait before approving", "value": "0", "required": false },
+    "ALLOWED_CHATS": { "description": "Only handle these chat IDs (empty = all)", "required": false },
+    "SEND_WELCOME": { "description": "DM a welcome message to each requester (true/false)", "value": "true", "required": false },
+    "WELCOME_TEXT": { "description": "Welcome message (HTML or Markdown, placeholders like {mention} and {title})", "required": false },
+    "WELCOME_PHOTO": { "description": "Welcome photo URL or file_id", "required": false },
+    "WELCOME_BUTTONS": { "description": "Buttons: Text - URL | Text - URL", "required": false },
+    "START_TEXT": { "description": "/start message (HTML or Markdown)", "required": false },
+    "START_PHOTO": { "description": "/start photo URL or file_id", "required": false },
+    "START_BUTTONS": { "description": "Buttons: Text - URL | Text - URL", "required": false },
+    "LOG_CHANNEL": { "description": "Chat ID for logs (bot must be admin there)", "required": false },
+    "BROADCAST_DELAY": { "description": "Seconds between broadcast messages", "value": "0.05", "required": false },
+    "LOG_LEVEL": { "description": "DEBUG, INFO, WARNING or ERROR", "value": "INFO", "required": false }
+  }
 }
