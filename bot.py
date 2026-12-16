@@ -27,8 +27,9 @@ def main() -> None:
     from reqbot.core import run
 
     try:
-        asyncio.run(run(cfg))
+        exit_code = asyncio.run(run(cfg))
     except KeyboardInterrupt:
+        exit_code = 0
         pass
     except PyMongoError as exc:
         log.critical("Can't use MongoDB. Check DB_URL and the database's network access.\n%s", exc)
@@ -36,6 +37,7 @@ def main() -> None:
     except RPCError as exc:
         log.critical("Telegram refused to start the bot. Check API_ID, API_HASH and BOT_TOKEN.\n%s", exc)
         sys.exit(1)
+    sys.exit(exit_code)  # 1 asks the host to restart the bot
 
 
 if __name__ == "__main__":

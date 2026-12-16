@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import Iterable
 from datetime import datetime, timezone
 
 from pymongo import AsyncMongoClient
@@ -46,9 +46,10 @@ class Database:
     async def count_joined_since(self, since: datetime) -> int:
         return await self.users.count_documents({"joined_at": {"$gte": since}})
 
-    async def iter_user_ids(self) -> AsyncIterator[int]:
-        async for doc in self.users.find({}, {"_id": 0, "id": 1}):
-            yield int(doc["id"])
+    async def list_user_ids(self) -> list[int]:
+        """Every stored user ID. Records without a numeric ``id`` are skipped."""
+        cursor = self.users.find({"id": {"$type": "number"}}, {"_id": 0, "id": 1})
+        return [int(doc["id"]) async for doc in cursor]
 
     async def remove_users(self, user_ids: Iterable[int]) -> int:
         ids = list(user_ids)

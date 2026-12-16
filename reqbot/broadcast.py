@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from pymongo.errors import PyMongoError
 from pyrogram.errors import RPCError
 from pyrogram.types import Message
 
@@ -36,6 +37,7 @@ class Broadcast:
     errors: Counter = field(default_factory=Counter)
     cancelled: bool = False
     finished: bool = False
+    crash: str = ""  # why the broadcast stopped early, if it did
 
     def record_failure(self, description: str) -> str:
         """Count a failed delivery and return its kind."""
@@ -61,6 +63,8 @@ class Broadcast:
 
         if not self.finished:
             title = "📡 <b>Broadcasting…</b>"
+        elif self.crash:
+            title = f"❌ <b>Broadcast stopped by an error</b>\n<code>{html.escape(self.crash)}</code>"
         elif self.cancelled:
             title = "🛑 <b>Broadcast cancelled</b>"
         else:
@@ -86,6 +90,12 @@ class Broadcast:
             ]
             if self.removed:
                 lines.append(f"🧹 Removed {self.removed:,} unreachable users from the database")
+            if self.not_started:
+                lines += [
+                    "",
+                    "ℹ️ Telegram lets a bot message only people who have pressed Start in it. "
+                    "Users who only sent a join request can't receive broadcasts.",
+                ]
             if self.errors:
                 lines += ["", "<b>Most common errors</b>"]
                 lines += [
@@ -122,15 +132,26 @@ async def start_broadcast(bot: ReqBot, message: Message) -> None:
         await message.reply_text("⏳ A broadcast is already running. Send /cancel to stop it.")
         return
 
-    total = await bot.db.count_users()
-    if not total:
-        await message.reply_text("📭 There are no users in the database yet.")
+    # Claim the slot now so a second /broadcast can't start meanwhile.
+    state = bot.broadcast = Broadcast(total=0)
+    try:
+        # Read every ID up front: a long broadcast must not hold a MongoDB cursor open.
+        user_ids = await bot.db.list_user_ids()
+        if not user_ids:
+            state.finished = True
+            await message.reply_text("📭 There are no users in the database yet.")
+            return
+        state.total = len(user_ids)
+        status = await message.reply_text(state.report())
+    except PyMongoError as exc:
+        state.finished = True
+        await message.reply_text(f"❌ Database error: <code>{html.escape(str(exc))}</code>")
         return
-
-    state = bot.broadcast = Broadcast(total=total)
-    status = await message.reply_text(state.report())
+    except BaseException:
+        state.finished = True  # never leave a broadcast that can't finish marked as running
+        raise
     # Run in the background so the bot keeps handling updates (and /cancel) meanwhile.
-    bot.spawn(_run(bot, state, source, status))
+    bot.spawn(_run(bot, state, user_ids, source, status))
 
 
 async def cancel_broadcast(bot: ReqBot, message: Message) -> None:
@@ -141,11 +162,13 @@ async def cancel_broadcast(bot: ReqBot, message: Message) -> None:
     await message.reply_text("🛑 Stopping the broadcast…")
 
 
-async def _run(bot: ReqBot, state: Broadcast, source: Message, status: Message) -> None:
+async def _run(
+    bot: ReqBot, state: Broadcast, user_ids: list[int], source: Message, status: Message
+) -> None:
     unreachable: list[int] = []  # blocked the bot or deleted their account
     last_edit = time.monotonic()
     try:
-        async for user_id in bot.db.iter_user_ids():
+        for user_id in user_ids:
             if state.cancelled:
                 break
             result = await bot.api.call(
@@ -169,9 +192,10 @@ async def _run(bot: ReqBot, state: Broadcast, source: Message, status: Message) 
     except asyncio.CancelledError:
         state.cancelled = True  # the bot is shutting down
         raise
-    except Exception:
+    except Exception as exc:
         log.exception("Broadcast stopped by an unexpected error")
         state.cancelled = True
+        state.crash = f"{type(exc).__name__}: {exc}"
     finally:
         state.finished = True
         try:

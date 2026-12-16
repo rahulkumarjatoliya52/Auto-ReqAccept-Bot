@@ -8,13 +8,14 @@ import time
 from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
 
-from pyrogram import Client, idle
+from pyrogram import Client
 from pyrogram.enums import ParseMode
 
 from . import __version__
 from .botapi import BotAPI
 from .config import Config
 from .database import Database
+from .keepalive import self_ping, wait_for_stop, watchdog
 
 if TYPE_CHECKING:
     from .broadcast import Broadcast
@@ -72,18 +73,23 @@ async def set_command_menus(bot: ReqBot) -> None:
             log.info("Admin menu not set for %s: %s", admin_id, result.get("description"))
 
 
-async def run(cfg: Config) -> None:
+async def run(cfg: Config) -> int:
+    """Run the bot until it is stopped. Returns the process exit code."""
     from .handlers import register_handlers
     from .web import start_web_server
 
     bot = ReqBot(cfg)
     register_handlers(bot)
     web_runner = None
+    exit_code = 0
 
     try:
         # Start the health check first so the hosting platform sees the service as up.
         if cfg.web_server:
             web_runner = await start_web_server(bot, cfg.port)
+        if cfg.ping_url:
+            bot.spawn(self_ping(cfg.ping_url, cfg.ping_interval))
+            log.info("Keep-alive on: visiting %s every %ds.", cfg.ping_url, cfg.ping_interval)
         await bot.db.connect()
         log.info("Connected to MongoDB (database %r).", cfg.db_name)
         await bot.api.open()
@@ -94,13 +100,20 @@ async def run(cfg: Config) -> None:
         await bot.api.send_log(
             cfg.log_channel, f"🤖 <b>@{me.username}</b> started · v{__version__}"
         )
-        await idle()
+        if not await wait_for_stop(watchdog(bot.get_me)):
+            log.critical("Telegram stopped answering. Exiting so the host restarts the bot.")
+            exit_code = 1
     finally:
         log.info("Shutting down…")
         await bot.cancel_background()
         if bot.is_connected:
-            await bot.stop()
+            try:
+                # A dead connection must not hang the exit, or the host never restarts us.
+                await asyncio.wait_for(bot.stop(), 30)
+            except asyncio.TimeoutError:
+                log.warning("Telegram didn't close the connection in time.")
         if web_runner:
             await web_runner.cleanup()
         await bot.api.close()
         await bot.db.close()
+    return exit_code

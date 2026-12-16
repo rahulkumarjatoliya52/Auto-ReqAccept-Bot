@@ -24,6 +24,8 @@
     "START_BUTTONS": { "description": "Buttons: Text - URL | Text - URL", "required": false },
     "LOG_CHANNEL": { "description": "Chat ID for logs (bot must be admin there)", "required": false },
     "BROADCAST_DELAY": { "description": "Seconds between broadcast messages", "value": "0.05", "required": false },
+    "PING_URL": { "description": "Keep-alive URL, e.g. https://your-app.herokuapp.com/health (empty = off on Heroku)", "required": false },
+    "PING_INTERVAL": { "description": "Seconds between keep-alive visits (0 = off)", "value": "300", "required": false },
     "LOG_LEVEL": { "description": "DEBUG, INFO, WARNING or ERROR", "value": "INFO", "required": false }
   }
 }

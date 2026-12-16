@@ -13,7 +13,8 @@ OPTIONAL = [
     "DB_NAME", "AUTO_APPROVE", "APPROVE_DELAY", "ALLOWED_CHATS", "SEND_WELCOME",
     "WELCOME_TEXT", "WELCOME_MSG", "default_text", "WELCOME_PHOTO", "WELCOME_BUTTONS",
     "START_TEXT", "START_PHOTO", "START_BUTTONS", "LOG_CHANNEL", "BROADCAST_DELAY",
-    "WEB_SERVER", "PORT", "LOG_LEVEL",
+    "WEB_SERVER", "PORT", "LOG_LEVEL", "PING_URL", "PING_INTERVAL",
+    "KOYEB_PUBLIC_DOMAIN", "RENDER_EXTERNAL_URL",
 ]
 
 
@@ -115,3 +116,44 @@ def test_bad_buttons_are_rejected(raw):
 
 def test_empty_buttons():
     assert parse_buttons("") == ()
+
+
+def test_keep_alive_is_off_without_a_public_url(env):
+    cfg = Config.from_env()
+    assert cfg.ping_url is None
+    assert cfg.ping_interval == 300
+
+
+def test_keep_alive_finds_the_koyeb_url(env):
+    env.setenv("KOYEB_PUBLIC_DOMAIN", "mybot-me-1a2b.koyeb.app")
+    assert Config.from_env().ping_url == "https://mybot-me-1a2b.koyeb.app/health"
+
+
+def test_keep_alive_finds_the_render_url(env):
+    env.setenv("RENDER_EXTERNAL_URL", "https://mybot.onrender.com/")
+    assert Config.from_env().ping_url == "https://mybot.onrender.com/health"
+
+
+def test_ping_url_wins_over_the_detected_url(env):
+    env.setenv("KOYEB_PUBLIC_DOMAIN", "mybot-me-1a2b.koyeb.app")
+    env.setenv("PING_URL", "https://bot.example.com/health")
+    assert Config.from_env().ping_url == "https://bot.example.com/health"
+
+
+def test_ping_interval_zero_turns_keep_alive_off(env):
+    env.setenv("KOYEB_PUBLIC_DOMAIN", "mybot-me-1a2b.koyeb.app")
+    env.setenv("PING_INTERVAL", "0")
+    assert Config.from_env().ping_url is None
+
+
+def test_no_self_ping_when_the_web_server_is_off(env):
+    env.setenv("KOYEB_PUBLIC_DOMAIN", "mybot-me-1a2b.koyeb.app")
+    env.setenv("WEB_SERVER", "false")
+    assert Config.from_env().ping_url is None
+
+
+@pytest.mark.parametrize("name, value", [("PING_URL", "mybot.koyeb.app"), ("PING_INTERVAL", "-1")])
+def test_bad_keep_alive_settings_are_rejected(env, name, value):
+    env.setenv(name, value)
+    with pytest.raises(ConfigError, match=name):
+        Config.from_env()

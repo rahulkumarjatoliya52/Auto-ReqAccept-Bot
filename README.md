@@ -8,7 +8,7 @@
 
 <br />
 
-<img src="https://img.shields.io/badge/version-2.0.0-2AABEE?style=for-the-badge" alt="Version 2.0.0" />
+<img src="https://img.shields.io/badge/version-2.1.0-2AABEE?style=for-the-badge" alt="Version 2.1.0" />
 <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
 <img src="https://img.shields.io/badge/Kurigram-Pyrogram%20fork-2AABEE?style=for-the-badge&logo=telegram&logoColor=white" alt="Kurigram" />
 <img src="https://img.shields.io/badge/MongoDB-async-47A248?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB" />
@@ -23,6 +23,7 @@
 
 <a href="#-features">Features</a> •
 <a href="#-deployment">Deployment</a> •
+<a href="#-keeping-the-bot-online">Uptime</a> •
 <a href="#%EF%B8%8F-configuration">Configuration</a> •
 <a href="#%EF%B8%8F-message-formatting">Formatting</a> •
 <a href="#-commands">Commands</a> •
@@ -56,8 +57,8 @@
 **🔐 100% environment-driven**<br />
 <sub>Texts, photos, buttons, admins and behaviour all come from environment variables. Nothing is hard-coded.</sub>
 
-**🩺 Production ready**<br />
-<sub>Built-in health check, optional log channel, clear start-up errors, graceful shutdown and a Docker image.</sub>
+**🩺 Always online**<br />
+<sub>Keep-alive ping so free hosts don't put the bot to sleep, a watchdog that restarts it if Telegram stops answering, a health check, clear start-up errors and a Docker image.</sub>
 
 </td>
 </tr>
@@ -101,6 +102,7 @@ Then **add the bot as an admin** of your channel or group with the **Invite user
 1. Click the button and sign in.
 2. Fill in the five required variables and any [optional ones](#%EF%B8%8F-configuration).
 3. Deploy. The service answers health checks on port `8000`.
+4. The keep-alive turns itself on. Also add the backup ping from [Keeping the bot online](#-keeping-the-bot-online).
 
 </details>
 
@@ -150,6 +152,16 @@ To keep it running after you log out, start it inside `tmux` (detach with <kbd>C
 > [!IMPORTANT]
 > Never commit your `.env` file or share your `BOT_TOKEN`. The `.gitignore` already excludes `.env` and session files.
 
+## 🟢 Keeping the bot online
+
+Free plans put a web service to sleep when its URL gets no visits: Koyeb after 1 hour, Render after 15 minutes. A sleeping bot stops answering, so the bot protects itself:
+
+- **Keep-alive ping.** Every `PING_INTERVAL` seconds (5 minutes by default) the bot visits its own public URL. On Koyeb and Render it finds the URL by itself. Anywhere else, set `PING_URL`.
+- **Watchdog.** The bot checks its Telegram connection every minute. If Telegram hasn't answered for 5 minutes in a row, the bot exits and the host restarts it with a fresh connection.
+- **Backup ping (recommended).** A bot that is already asleep can't ping itself. A free monitor such as [UptimeRobot](https://uptimerobot.com) or [cron-job.org](https://cron-job.org) that opens `https://<your-app-url>/health` every 5 minutes wakes it up again.
+
+The log shows `Keep-alive on: visiting … every 300s.` when the ping is running.
+
 ## ⚙️ Configuration
 
 Every setting is an environment variable. On a VPS, put them in a `.env` file. [`.env.example`](.env.example) lists them all with comments.
@@ -193,6 +205,8 @@ Every setting is an environment variable. On a VPS, put them in a `.env` file. [
 | `BROADCAST_DELAY` | `0.05` | Seconds between broadcast messages (`0.05` ≈ 20 messages a second) |
 | `WEB_SERVER` | `true` | Run the health-check server (`/` and `/health`) |
 | `PORT` | `8000` | Port of the health-check server. Most hosts set this for you |
+| `PING_URL` | *auto* | URL the keep-alive visits. Found by itself on Koyeb and Render |
+| `PING_INTERVAL` | `300` | Seconds between keep-alive visits. `0` turns the keep-alive off |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 
 > [!TIP]
@@ -230,6 +244,9 @@ WELCOME_BUTTONS=📢 Updates - https://t.me/your_channel | 💬 Support - https:
 | `/cancel` | Admins | Stops the running broadcast |
 
 Admins get these commands in the bot's menu automatically once they have opened the bot.
+
+> [!NOTE]
+> Telegram lets a bot message only people who have pressed **Start** in it. Users who only sent a join request show up as *Never started the bot* in the report. To reach more of them, add a button to `WELCOME_BUTTONS` that opens the bot, for example `🤖 Start the bot - https://t.me/YourBotUsername?start=hi`.
 
 <details>
 <summary><b>What a broadcast report looks like</b></summary>
@@ -277,6 +294,7 @@ Auto-ReqAccept-Bot/
 │   ├── messages.py      # Templates, placeholders and buttons
 │   ├── database.py      # MongoDB (PyMongo async)
 │   ├── botapi.py        # Small HTTP Bot API client
+│   ├── keepalive.py     # Keep-alive ping and Telegram watchdog
 │   └── web.py           # Health-check server
 ├── tests/               # pytest suite
 ├── .env.example         # Every setting, documented

@@ -30,6 +30,7 @@ DEFAULT_WELCOME_TEXT = "ðŸ‘‹ <b>Hi {mention}!</b>\n\nWelcome to <b>{title}</b> ð
 _TRUE = {"1", "true", "yes", "y", "on"}
 _FALSE = {"0", "false", "no", "n", "off"}
 _BUTTON_URL = re.compile(r"^(https?|tg)://\S+$", re.IGNORECASE)
+_HTTP_URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
 
 class ConfigError(RuntimeError):
@@ -97,6 +98,19 @@ def _text(*names: str, default: str = "") -> str:
     return default
 
 
+def _ping_url(web_server: bool) -> str | None:
+    """The keep-alive URL: PING_URL, or the public address the host gives the service."""
+    url = _raw("PING_URL")
+    if not url and web_server:
+        if domain := _raw("KOYEB_PUBLIC_DOMAIN"):  # Koyeb: hostname only
+            url = f"https://{domain}/health"
+        elif external := _raw("RENDER_EXTERNAL_URL"):  # Render: full URL
+            url = external.rstrip("/") + "/health"
+    if url and not _HTTP_URL.match(url):
+        raise ConfigError(f"PING_URL must start with http:// or https://, got {url!r}.")
+    return url or None
+
+
 def parse_buttons(raw: str, name: str = "buttons") -> Keyboard:
     """Parse ``Text - URL | Text - URL`` rows, one row per line.
 
@@ -151,6 +165,9 @@ class Config:
     web_server: bool
     port: int
     log_level: str
+    # Keep-alive (None = off)
+    ping_url: str | None
+    ping_interval: int
 
     @classmethod
     def from_env(cls) -> Config:
@@ -158,6 +175,8 @@ class Config:
         broadcast_delay = _float("BROADCAST_DELAY", 0.05)
         port = _int("PORT", 8000)
         log_level = (_raw("LOG_LEVEL") or "INFO").upper()
+        web_server = _bool("WEB_SERVER", True)
+        ping_interval = _int("PING_INTERVAL", 300)
 
         if approve_delay < 0:
             raise ConfigError("APPROVE_DELAY can't be negative.")
@@ -167,6 +186,8 @@ class Config:
             raise ConfigError(f"PORT must be between 1 and 65535, got {port}.")
         if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR.")
+        if ping_interval < 0:
+            raise ConfigError("PING_INTERVAL can't be negative (0 turns the keep-alive off).")
 
         return cls(
             api_id=_int("API_ID", required=True),
@@ -190,7 +211,9 @@ class Config:
             start_buttons=parse_buttons(_raw("START_BUTTONS"), "START_BUTTONS"),
             log_channel=_int("LOG_CHANNEL"),
             broadcast_delay=broadcast_delay,
-            web_server=_bool("WEB_SERVER", True),
+            web_server=web_server,
             port=port,
             log_level=log_level,
+            ping_url=_ping_url(web_server) if ping_interval else None,
+            ping_interval=ping_interval,
         )

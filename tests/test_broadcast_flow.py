@@ -8,6 +8,8 @@ import asyncio
 import inspect
 from types import SimpleNamespace
 
+import pytest
+from pymongo.errors import PyMongoError
 from pyrogram.types import Message
 
 from reqbot.broadcast import cancel_broadcast, start_broadcast
@@ -25,12 +27,8 @@ class FakeBot:
         self.removed = []
         self.copied = []
 
-        async def count_users():
-            return len(replies)
-
-        async def iter_user_ids():
-            for user_id in replies:
-                yield user_id
+        async def list_user_ids():
+            return list(replies)
 
         async def remove_users(ids):
             self.removed = list(ids)
@@ -44,9 +42,7 @@ class FakeBot:
         async def send_log(chat_id, text):
             pass
 
-        self.db = SimpleNamespace(
-            count_users=count_users, iter_user_ids=iter_user_ids, remove_users=remove_users
-        )
+        self.db = SimpleNamespace(list_user_ids=list_user_ids, remove_users=remove_users)
         self.api = SimpleNamespace(call=call, send_log=send_log)
 
     def spawn(self, coro):
@@ -141,3 +137,66 @@ def test_second_broadcast_is_refused_while_one_runs():
     asyncio.run(go())
     assert "already running" in second.replies[0]
     assert len(bot.copied) == 1
+
+
+def test_a_failed_start_does_not_block_later_broadcasts():
+    # e.g. a FloodWait or network error while sending the status message
+    bot = FakeBot({1: {"ok": True}})
+    broken = make_command()
+
+    async def fail(*args, **kwargs):
+        raise ConnectionError("Telegram unreachable")
+
+    broken.reply_text = fail
+    retry = make_command()
+
+    async def go():
+        with pytest.raises(ConnectionError):
+            await start_broadcast(bot, broken)
+        await start_broadcast(bot, retry)
+        await asyncio.gather(*bot.tasks)
+
+    asyncio.run(go())
+    assert "already running" not in retry.replies[0]
+    assert len(bot.copied) == 1
+
+
+def test_database_error_is_shown_to_the_admin():
+    bot = FakeBot({1: {"ok": True}})
+
+    async def broken():
+        raise PyMongoError("connection refused")
+
+    bot.db.list_user_ids = broken
+    command = make_command()
+    run_broadcast(bot, command)
+
+    assert "Database error" in command.replies[0]
+    assert "connection refused" in command.replies[0]
+    assert not bot.broadcast or bot.broadcast.finished  # nothing left "running"
+
+
+def test_a_crash_is_reported_with_its_reason():
+    bot = FakeBot({1: {"ok": True}, 2: {"ok": True}})
+    copy = bot.api.call
+
+    async def call(method, **params):
+        if params["chat_id"] == 2:
+            raise ValueError("boom")
+        return await copy(method, **params)
+
+    bot.api.call = call
+    command = make_command()
+    run_broadcast(bot, command)
+
+    final_text = command.status.edits[-1]
+    assert "stopped by an error" in final_text
+    assert "boom" in final_text
+    assert bot.broadcast.finished
+
+
+def test_report_explains_users_who_never_started_the_bot():
+    bot = FakeBot({1: {"ok": True}, 2: NOT_STARTED})
+    command = make_command()
+    run_broadcast(bot, command)
+    assert "pressed Start" in command.status.edits[-1]
