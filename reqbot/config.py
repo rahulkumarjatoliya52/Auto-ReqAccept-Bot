@@ -144,9 +144,10 @@ class Config:
     api_hash: str
     bot_token: str
     admins: tuple[int, ...]
-    # Database
-    db_url: str
+    # Storage: MongoDB, a users.json backup in the log channel, or both
+    db_url: str | None
     db_name: str
+    backup_interval: int
     # Join requests
     auto_approve: bool
     approve_delay: int
@@ -161,7 +162,7 @@ class Config:
     start_buttons: Keyboard
     # Extras
     log_channel: int | None
-    broadcast_delay: float
+    broadcast_rate: float
     web_server: bool
     port: int
     log_level: str
@@ -172,35 +173,46 @@ class Config:
     @classmethod
     def from_env(cls) -> Config:
         approve_delay = _int("APPROVE_DELAY", 0)
-        broadcast_delay = _float("BROADCAST_DELAY", 0.05)
+        broadcast_rate = _float("BROADCAST_RATE", 25)
         port = _int("PORT", 8000)
         log_level = (_raw("LOG_LEVEL") or "INFO").upper()
         web_server = _bool("WEB_SERVER", True)
         ping_interval = _int("PING_INTERVAL", 300)
+        backup_interval = _int("BACKUP_INTERVAL", 600)
+        db_url = _raw("DB_URL") or None
+        log_channel = _int("LOG_CHANNEL")
 
         if approve_delay < 0:
             raise ConfigError("APPROVE_DELAY can't be negative.")
-        if broadcast_delay < 0:
-            raise ConfigError("BROADCAST_DELAY can't be negative.")
+        if not 1 <= broadcast_rate <= 30:
+            # Telegram allows bots about 30 messages a second to different users.
+            raise ConfigError("BROADCAST_RATE must be between 1 and 30 messages a second.")
         if not 1 <= port <= 65535:
             raise ConfigError(f"PORT must be between 1 and 65535, got {port}.")
         if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR.")
         if ping_interval < 0:
             raise ConfigError("PING_INTERVAL can't be negative (0 turns the keep-alive off).")
+        if backup_interval < 60:
+            raise ConfigError("BACKUP_INTERVAL must be at least 60 seconds.")
+        if not db_url and not log_channel:
+            raise ConfigError(
+                "Set DB_URL or LOG_CHANNEL (or both): the bot needs somewhere to save its users."
+            )
 
         return cls(
             api_id=_int("API_ID", required=True),
             api_hash=_required("API_HASH"),
             bot_token=_required("BOT_TOKEN"),
             admins=_id_list("ADMINS", required=True),
-            db_url=_required("DB_URL"),
+            db_url=db_url,
             db_name=_raw("DB_NAME") or "Cluster0",
+            backup_interval=backup_interval,
             auto_approve=_bool("AUTO_APPROVE", True),
             approve_delay=approve_delay,
             allowed_chats=_id_list("ALLOWED_CHATS"),
             send_welcome=_bool("SEND_WELCOME", True),
-            # WELCOME_MSG and default_text are the names v1 used; still accepted.
+            # WELCOME_MSG and default_text are older names, still accepted.
             welcome_text=_text(
                 "WELCOME_TEXT", "WELCOME_MSG", "default_text", default=DEFAULT_WELCOME_TEXT
             ),
@@ -209,8 +221,8 @@ class Config:
             start_text=_text("START_TEXT", default=DEFAULT_START_TEXT),
             start_photo=_raw("START_PHOTO"),
             start_buttons=parse_buttons(_raw("START_BUTTONS"), "START_BUTTONS"),
-            log_channel=_int("LOG_CHANNEL"),
-            broadcast_delay=broadcast_delay,
+            log_channel=log_channel,
+            broadcast_rate=broadcast_rate,
             web_server=web_server,
             port=port,
             log_level=log_level,

@@ -8,7 +8,6 @@
 
 <br />
 
-<img src="https://img.shields.io/badge/version-2.1.0-2AABEE?style=for-the-badge" alt="Version 2.1.0" />
 <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
 <img src="https://img.shields.io/badge/Kurigram-Pyrogram%20fork-2AABEE?style=for-the-badge&logo=telegram&logoColor=white" alt="Kurigram" />
 <img src="https://img.shields.io/badge/MongoDB-async-47A248?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB" />
@@ -24,10 +23,10 @@
 <a href="#-features">Features</a> •
 <a href="#-deployment">Deployment</a> •
 <a href="#-keeping-the-bot-online">Uptime</a> •
+<a href="#-where-users-are-saved">Storage</a> •
 <a href="#%EF%B8%8F-configuration">Configuration</a> •
 <a href="#%EF%B8%8F-message-formatting">Formatting</a> •
-<a href="#-commands">Commands</a> •
-<a href="#-upgrading-from-v1">Upgrading</a>
+<a href="#-commands">Commands</a>
 
 </div>
 
@@ -46,13 +45,13 @@
 <sub>Sends each requester a private welcome with text, a photo and link buttons, personalised with their name and the chat title.</sub>
 
 **📣 Broadcast**<br />
-<sub>Reply to any message with <code>/broadcast</code> to copy it to every user. A live progress bar shows the ETA, and <code>/cancel</code> stops it.</sub>
+<sub>Reply to any message with <code>/broadcast</code> to copy it to every user at up to 30 messages a second. A live progress bar shows the speed and ETA, and a <b>Cancel</b> button stops it.</sub>
 
 </td>
 <td width="50%" valign="top">
 
-**🧹 Self-cleaning database**<br />
-<sub>Users who blocked the bot or deleted their account are removed after each broadcast. Duplicate records are cleaned up automatically.</sub>
+**💾 Users saved twice**<br />
+<sub>Every user is saved in MongoDB and in a pinned <code>users.json</code> file in your log channel, updated automatically every 10 minutes. If MongoDB goes down, the bot keeps working from the file. Users who blocked the bot are removed after each broadcast.</sub>
 
 **🔐 100% environment-driven**<br />
 <sub>Texts, photos, buttons, admins and behaviour all come from environment variables. Nothing is hard-coded.</sub>
@@ -70,7 +69,7 @@
 flowchart LR
     A([User taps a join link]) --> B{Chat in<br/>ALLOWED_CHATS?}
     B -- no --> X([Ignored])
-    B -- yes --> C[(Save user<br/>to MongoDB)]
+    B -- yes --> C[(Save user to MongoDB<br/>+ log channel backup)]
     C --> D[Send welcome DM]
     D --> E{AUTO_APPROVE}
     E -- true --> F([Approve after<br/>APPROVE_DELAY])
@@ -82,7 +81,7 @@ flowchart LR
 
 ## 🚀 Deployment
 
-**Before you start, collect these five values:**
+**Before you start, collect these values:**
 
 | Variable | Where to get it |
 | :-- | :-- |
@@ -90,6 +89,9 @@ flowchart LR
 | `BOT_TOKEN` | [@BotFather](https://t.me/BotFather) → `/newbot` |
 | `ADMINS` | Your numeric Telegram user ID (bots such as [@userinfobot](https://t.me/userinfobot) show it) |
 | `DB_URL` | A MongoDB connection string. A free [MongoDB Atlas](https://www.mongodb.com/atlas) cluster is enough |
+| `LOG_CHANNEL` | ID of a private channel for logs and the users backup (starts with `-100`) |
+
+You need `DB_URL`, `LOG_CHANNEL` or both. **Both is safest**: see [where users are saved](#-where-users-are-saved).
 
 Then **add the bot as an admin** of your channel or group with the **Invite users via link** permission, and create an invite link with **Request admin approval** turned on.
 
@@ -162,6 +164,18 @@ Free plans put a web service to sleep when its URL gets no visits: Koyeb after 1
 
 The log shows `Keep-alive on: visiting … every 300s.` when the ping is running.
 
+## 💾 Where users are saved
+
+Every user who starts the bot or sends a join request is saved in **two places**:
+
+1. **MongoDB**, when `DB_URL` is set.
+2. **A `users.json` file pinned in `LOG_CHANNEL`**, when it is set. Every 10 minutes (`BACKUP_INTERVAL`) the bot checks for new users and, if there are any, updates that one pinned file. It saves once more when it shuts down. The channel doesn't fill up with files.
+
+Everything is automatic. At start-up the bot reads both copies and merges them, so a user saved in either place is never lost. If MongoDB is down, the bot keeps approving, greeting and broadcasting from the file, and copies everything back into MongoDB once it is reachable again. A new, empty MongoDB is filled from the file by itself.
+
+> [!IMPORTANT]
+> Make the bot an admin of `LOG_CHANNEL` with the rights to **post**, **edit** and **pin** messages. The bot finds its backup through the pin, and Telegram only shows a bot the newest pinned message, so keep the backup pinned and **don't pin anything else** in that channel.
+
 ## ⚙️ Configuration
 
 Every setting is an environment variable. On a VPS, put them in a `.env` file. [`.env.example`](.env.example) lists them all with comments.
@@ -174,7 +188,17 @@ Every setting is an environment variable. On a VPS, put them in a `.env` file. [
 | `API_HASH` | Telegram API hash |
 | `BOT_TOKEN` | Bot token from @BotFather |
 | `ADMINS` | One or more admin user IDs, separated by spaces or commas |
-| `DB_URL` | MongoDB connection string |
+
+### Storage
+
+Set at least one of `DB_URL` and `LOG_CHANNEL`. Both is safest.
+
+| Variable | Default | Description |
+| :-- | :-: | :-- |
+| `DB_URL` | *none* | MongoDB connection string |
+| `DB_NAME` | `Cluster0` | MongoDB database name |
+| `LOG_CHANNEL` | *none* | Channel or group ID for logs (new users, start-ups, broadcast reports) and the pinned `users.json` backup |
+| `BACKUP_INTERVAL` | `600` | Seconds between backup checks. The file is only rewritten when there are new users (at least `60`) |
 
 ### Join requests
 
@@ -200,9 +224,7 @@ Every setting is an environment variable. On a VPS, put them in a `.env` file. [
 
 | Variable | Default | Description |
 | :-- | :-: | :-- |
-| `DB_NAME` | `Cluster0` | MongoDB database name (v1 used `Cluster0`) |
-| `LOG_CHANNEL` | *off* | Chat ID where the bot posts new users, start-ups and broadcast reports. The bot must be an admin there |
-| `BROADCAST_DELAY` | `0.05` | Seconds between broadcast messages (`0.05` ≈ 20 messages a second) |
+| `BROADCAST_RATE` | `25` | Broadcast speed in messages a second (`1` to `30`). Telegram's limit is about 30; the bot slows down by itself if Telegram asks |
 | `WEB_SERVER` | `true` | Run the health-check server (`/` and `/health`) |
 | `PORT` | `8000` | Port of the health-check server. Most hosts set this for you |
 | `PING_URL` | *auto* | URL the keep-alive visits. Found by itself on Koyeb and Render |
@@ -239,11 +261,10 @@ WELCOME_BUTTONS=📢 Updates - https://t.me/your_channel | 💬 Support - https:
 | Command | Who | What it does |
 | :-- | :-: | :-- |
 | `/start` | Everyone | Shows the start message and saves the user for broadcasts |
-| `/stats` | Admins | Total users, new users today, uptime and current settings (`/users` works too) |
-| `/broadcast` | Admins | Reply to any message with it to copy that message to every user |
-| `/cancel` | Admins | Stops the running broadcast |
+| `/stats` | Admins | Total users, new users today, storage status, uptime and current settings |
+| `/broadcast` | Admins | Reply to any message with it to copy that message to every user. Tap **🛑 Cancel broadcast** under the progress message to stop it |
 
-Admins get these commands in the bot's menu automatically once they have opened the bot.
+Approving, greeting, saving users and backups all run on their own: there is nothing else to send. Admins get these commands in the bot's menu automatically once they have opened the bot.
 
 > [!NOTE]
 > Telegram lets a bot message only people who have pressed **Start** in it. Users who only sent a join request show up as *Never started the bot* in the report. To reach more of them, add a button to `WELCOME_BUTTONS` that opens the bot, for example `🤖 Start the bot - https://t.me/YourBotUsername?start=hi`.
@@ -264,42 +285,39 @@ Admins get these commands in the bot's menu automatically once they have opened 
 💤 Never started the bot: 200
 ⚠️ Other errors: 0
 
-⏱ Time taken: 0:10:42
-⚡ Speed: 19.4 msg/s
+⏱ Time taken: 0:08:27
+⚡ Speed: 24.6 msg/s
 🧹 Removed 378 unreachable users from the database
 ```
 
 </details>
 
-## 🔄 Upgrading from v1
-
-Your existing users carry over, because v2 reads the same `Cluster0` → `users` collection.
-
-- **Renamed:** `WELCOME_MSG` is now `WELCOME_TEXT`. The old name still works.
-- **Moved out of the code:** the `/start` text and its button are now `START_TEXT` and `START_BUTTONS`.
-- **No automatic bold:** v1 wrapped the whole welcome in bold. In v2, wrap it yourself with `<b>…</b>` or `**…**`.
-- **More admins:** `ADMINS` accepts several IDs.
-- **Removed:** Flask and the separate web thread. The health check is built in and controlled by `WEB_SERVER` and `PORT`.
-
 ## 🗂️ Project structure
 
 ```text
 Auto-ReqAccept-Bot/
-├── bot.py               # Entry point
+├── bot.py                      # Entry point
 ├── reqbot/
-│   ├── config.py        # Reads and validates every environment variable
-│   ├── core.py          # Bot client, start-up and shutdown
-│   ├── handlers.py      # /start, /stats and join requests
-│   ├── broadcast.py     # /broadcast and /cancel
-│   ├── messages.py      # Templates, placeholders and buttons
-│   ├── database.py      # MongoDB (PyMongo async)
-│   ├── botapi.py        # Small HTTP Bot API client
-│   ├── keepalive.py     # Keep-alive ping and Telegram watchdog
-│   └── web.py           # Health-check server
-├── tests/               # pytest suite
-├── .env.example         # Every setting, documented
+│   ├── app.py                  # Bot client, start-up and graceful shutdown
+│   ├── config.py               # Reads and validates every environment variable
+│   ├── templates.py            # Message templates, placeholders and buttons
+│   ├── handlers/
+│   │   ├── join_requests.py    # Save, welcome and approve requesters
+│   │   ├── start.py            # /start
+│   │   ├── stats.py            # /stats
+│   │   └── broadcast.py        # /broadcast: rate-limited parallel delivery, live progress
+│   ├── storage/
+│   │   ├── users.py            # User store, kept in sync across both backends
+│   │   ├── mongo.py            # MongoDB (PyMongo async)
+│   │   └── channel_backup.py   # Pinned users.json in the log channel
+│   └── services/
+│       ├── bot_api.py          # Lightweight HTTP Bot API client
+│       ├── health.py           # Health-check server
+│       └── uptime.py           # Keep-alive ping and Telegram watchdog
+├── tests/                      # pytest suite
+├── .env.example                # Every setting, documented
 ├── Dockerfile
-├── Procfile · app.json  # Heroku / Koyeb
+├── Procfile · app.json         # Heroku / Koyeb
 └── requirements.txt
 ```
 

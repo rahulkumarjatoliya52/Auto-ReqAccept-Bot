@@ -1,4 +1,4 @@
-"""Turning the configured templates into Telegram messages."""
+"""Message templates: placeholders, buttons and sending text with an optional photo."""
 
 from __future__ import annotations
 
@@ -6,7 +6,14 @@ import html
 import logging
 
 from pyrogram import Client
-from pyrogram.errors import FloodWait, Forbidden, InputUserDeactivated, PeerIdInvalid, RPCError
+from pyrogram.errors import (
+    FloodWait,
+    Forbidden,
+    InputUserDeactivated,
+    PeerIdInvalid,
+    RPCError,
+    UserIsBlocked,
+)
 from pyrogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -21,7 +28,7 @@ log = logging.getLogger(__name__)
 
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 # Errors where retrying as plain text can't help: the user is unreachable or we're rate-limited.
-NO_FALLBACK_ERRORS = (Forbidden, InputUserDeactivated, PeerIdInvalid, FloodWait)
+NO_FALLBACK_ERRORS = (Forbidden, UserIsBlocked, InputUserDeactivated, PeerIdInvalid, FloodWait)
 
 
 def render(template: str, **values: str) -> str:

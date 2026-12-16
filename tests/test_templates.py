@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from reqbot.messages import keyboard, render, user_placeholders
+from reqbot.templates import keyboard, render, user_placeholders
 
 
 def make_user(**overrides):

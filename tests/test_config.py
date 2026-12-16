@@ -12,9 +12,9 @@ REQUIRED = {
 OPTIONAL = [
     "DB_NAME", "AUTO_APPROVE", "APPROVE_DELAY", "ALLOWED_CHATS", "SEND_WELCOME",
     "WELCOME_TEXT", "WELCOME_MSG", "default_text", "WELCOME_PHOTO", "WELCOME_BUTTONS",
-    "START_TEXT", "START_PHOTO", "START_BUTTONS", "LOG_CHANNEL", "BROADCAST_DELAY",
+    "START_TEXT", "START_PHOTO", "START_BUTTONS", "LOG_CHANNEL", "BROADCAST_RATE",
     "WEB_SERVER", "PORT", "LOG_LEVEL", "PING_URL", "PING_INTERVAL",
-    "KOYEB_PUBLIC_DOMAIN", "RENDER_EXTERNAL_URL",
+    "KOYEB_PUBLIC_DOMAIN", "RENDER_EXTERNAL_URL", "BACKUP_INTERVAL",
 ]
 
 
@@ -41,7 +41,7 @@ def test_defaults_when_only_required_vars_are_set(env):
     assert cfg.port == 8000
 
 
-@pytest.mark.parametrize("missing", sorted(REQUIRED))
+@pytest.mark.parametrize("missing", sorted(set(REQUIRED) - {"DB_URL"}))
 def test_missing_required_var_is_reported_by_name(env, missing):
     env.delenv(missing)
     with pytest.raises(ConfigError, match=missing):
@@ -152,7 +152,32 @@ def test_no_self_ping_when_the_web_server_is_off(env):
     assert Config.from_env().ping_url is None
 
 
-@pytest.mark.parametrize("name, value", [("PING_URL", "mybot.koyeb.app"), ("PING_INTERVAL", "-1")])
+def test_log_channel_alone_is_enough_storage(env):
+    env.delenv("DB_URL")
+    env.setenv("LOG_CHANNEL", "-1001234567890")
+    cfg = Config.from_env()
+    assert cfg.db_url is None
+    assert cfg.log_channel == -1001234567890
+    assert cfg.backup_interval == 600  # 10 minutes
+    assert cfg.broadcast_rate == 25
+
+
+def test_bot_needs_mongo_or_a_log_channel(env):
+    env.delenv("DB_URL")
+    with pytest.raises(ConfigError, match="DB_URL or LOG_CHANNEL"):
+        Config.from_env()
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("PING_URL", "mybot.koyeb.app"),
+        ("PING_INTERVAL", "-1"),
+        ("BACKUP_INTERVAL", "30"),
+        ("BROADCAST_RATE", "50"),
+        ("BROADCAST_RATE", "0"),
+    ],
+)
 def test_bad_keep_alive_settings_are_rejected(env, name, value):
     env.setenv(name, value)
     with pytest.raises(ConfigError, match=name):

@@ -6,18 +6,18 @@ import logging
 from collections.abc import Iterable
 from datetime import datetime, timezone
 
-from pymongo import AsyncMongoClient
-from pymongo.errors import DuplicateKeyError, OperationFailure
+from pymongo import AsyncMongoClient, UpdateOne
+from pymongo.errors import BulkWriteError, DuplicateKeyError, OperationFailure
 
 log = logging.getLogger(__name__)
 
 DUPLICATE_KEY = 11000
+BULK_SIZE = 1000
 
 
 class Database:
     def __init__(self, url: str, name: str) -> None:
         self._client: AsyncMongoClient = AsyncMongoClient(url, serverSelectionTimeoutMS=15_000)
-        # Same collection as v1, so existing users carry over.
         self.users = self._client[name]["users"]
 
     async def connect(self) -> None:
@@ -40,16 +40,39 @@ class Database:
             return False
         return result.upserted_id is not None
 
-    async def count_users(self) -> int:
-        return await self.users.count_documents({})
+    async def load_users(self) -> dict[int, int]:
+        """Every stored user: ID -> join time in Unix seconds (0 if unknown).
 
-    async def count_joined_since(self, since: datetime) -> int:
-        return await self.users.count_documents({"joined_at": {"$gte": since}})
+        Records without a numeric ``id`` are skipped.
+        """
+        users: dict[int, int] = {}
+        cursor = self.users.find({"id": {"$type": "number"}}, {"_id": 0, "id": 1, "joined_at": 1})
+        async for doc in cursor:
+            joined = doc.get("joined_at")
+            if isinstance(joined, datetime):
+                # PyMongo returns naive datetimes that are in UTC.
+                users[int(doc["id"])] = int(joined.replace(tzinfo=timezone.utc).timestamp())
+            else:
+                users[int(doc["id"])] = 0
+        return users
 
-    async def list_user_ids(self) -> list[int]:
-        """Every stored user ID. Records without a numeric ``id`` are skipped."""
-        cursor = self.users.find({"id": {"$type": "number"}}, {"_id": 0, "id": 1})
-        return [int(doc["id"]) async for doc in cursor]
+    async def add_users(self, users: dict[int, int]) -> None:
+        """Store many users at once (ID -> join time), skipping ones already stored."""
+        requests = [
+            UpdateOne(
+                {"id": uid},
+                # null when unknown, so restored users don't count as "new today"
+                {"$setOnInsert": {"joined_at": datetime.fromtimestamp(joined, timezone.utc) if joined else None}},
+                upsert=True,
+            )
+            for uid, joined in users.items()
+        ]
+        for start in range(0, len(requests), BULK_SIZE):
+            try:
+                await self.users.bulk_write(requests[start:start + BULK_SIZE], ordered=False)
+            except BulkWriteError as exc:
+                if any(error.get("code") != DUPLICATE_KEY for error in exc.details.get("writeErrors", [])):
+                    raise
 
     async def remove_users(self, user_ids: Iterable[int]) -> int:
         ids = list(user_ids)
@@ -66,9 +89,9 @@ class Database:
             if exc.code != DUPLICATE_KEY:
                 log.warning("Could not create a unique index on users.id: %s", exc)
                 return
-        # v1 could save the same user twice; drop the extra copies, then retry once.
+        # Older records may hold the same user twice; drop the extra copies, then retry once.
         removed = await self._remove_duplicates()
-        log.info("Removed %d duplicate user records left by an older version.", removed)
+        log.info("Removed %d duplicate user records.", removed)
         try:
             await self.users.create_index("id", unique=True)
         except OperationFailure as exc:

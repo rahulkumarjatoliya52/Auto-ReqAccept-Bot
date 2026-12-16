@@ -24,7 +24,7 @@ def main() -> None:
     from pymongo.errors import PyMongoError
     from pyrogram.errors import RPCError
 
-    from reqbot.core import run
+    from reqbot.app import run
 
     try:
         exit_code = asyncio.run(run(cfg))

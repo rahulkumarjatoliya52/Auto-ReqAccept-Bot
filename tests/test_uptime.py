@@ -3,7 +3,7 @@ import signal
 
 from aiohttp import web
 
-from reqbot.keepalive import self_ping, wait_for_stop, watchdog
+from reqbot.services.uptime import self_ping, wait_for_stop, watchdog
 
 
 def test_watchdog_gives_up_after_failures_in_a_row():

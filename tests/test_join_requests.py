@@ -5,11 +5,10 @@ import dataclasses
 from types import SimpleNamespace
 
 import pytest
-from pymongo.errors import ServerSelectionTimeoutError
 from pyrogram.errors import UserAlreadyParticipant, UserIsBlocked
 
 from reqbot.config import Config
-from reqbot.handlers import on_join_request
+from reqbot.handlers.join_requests import on_join_request
 
 CHAT_ID = -1001111111111
 
@@ -27,23 +26,21 @@ def cfg(monkeypatch):
 
 
 class FakeBot:
-    def __init__(self, cfg, *, db_error=None, send_error=None):
+    def __init__(self, cfg, *, known_user=False, send_error=None):
         self.cfg = cfg
         self.events = []
         self.me = SimpleNamespace(first_name="Req Bot")
         self.spawned = []
         self._send_error = send_error
 
-        async def add_user(user_id):
-            if db_error:
-                raise db_error
+        async def add(user_id):
             self.events.append(("saved", user_id))
-            return True
+            return not known_user
 
         async def send_log(chat_id, text):
             self.events.append(("log", chat_id))
 
-        self.db = SimpleNamespace(add_user=add_user)
+        self.users = SimpleNamespace(add=add)
         self.api = SimpleNamespace(send_log=send_log)
 
     async def send_message(self, chat_id, text, **kwargs):
@@ -93,9 +90,9 @@ def test_handles_listed_chat(cfg):
     assert "approved" in handle(bot, FakeRequest(bot))
 
 
-def test_database_outage_does_not_block_approval(cfg):
-    bot = FakeBot(cfg, db_error=ServerSelectionTimeoutError("down"))
-    assert handle(bot, FakeRequest(bot)) == ["welcome", "approved"]
+def test_returning_user_is_not_logged_again(cfg):
+    bot = FakeBot(cfg, known_user=True)
+    assert handle(bot, FakeRequest(bot)) == ["saved", "welcome", "approved"]
 
 
 def test_undeliverable_welcome_does_not_block_approval(cfg):

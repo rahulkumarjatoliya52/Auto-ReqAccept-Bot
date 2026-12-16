@@ -12,13 +12,17 @@ from pyrogram import Client
 from pyrogram.enums import ParseMode
 
 from . import __version__
-from .botapi import BotAPI
 from .config import Config
-from .database import Database
-from .keepalive import self_ping, wait_for_stop, watchdog
+from .handlers import register_handlers
+from .services.bot_api import BotAPI
+from .services.health import start_health_server
+from .services.uptime import self_ping, wait_for_stop, watchdog
+from .storage.channel_backup import ChannelBackup
+from .storage.mongo import Database
+from .storage.users import UserStore
 
 if TYPE_CHECKING:
-    from .broadcast import Broadcast
+    from .handlers.broadcast import Broadcast
 
 log = logging.getLogger(__name__)
 
@@ -32,12 +36,14 @@ class ReqBot(Client):
             api_id=cfg.api_id,
             api_hash=cfg.api_hash,
             bot_token=cfg.bot_token,
-            # HTML and Markdown together, so templates written for v1 (**bold**) still work.
+            # HTML and Markdown together, so templates can use either (<b>bold</b> or **bold**).
             parse_mode=ParseMode.DEFAULT,
         )
         self.cfg = cfg
-        self.db = Database(cfg.db_url, cfg.db_name)
+        self.db = Database(cfg.db_url, cfg.db_name) if cfg.db_url else None
         self.api = BotAPI(cfg.bot_token)
+        backup = ChannelBackup(self.api, self.download_bytes, cfg.log_channel) if cfg.log_channel else None
+        self.users = UserStore(self.db, backup)
         self.started_at = time.monotonic()
         self.broadcast: Broadcast | None = None
         self._background: set[asyncio.Task] = set()
@@ -54,6 +60,11 @@ class ReqBot(Client):
             task.cancel()
         await asyncio.gather(*self._background, return_exceptions=True)
 
+    async def download_bytes(self, file_id: str) -> bytes:
+        """Download a Telegram file into memory (MTProto, so no 20 MB Bot API limit)."""
+        file = await self.download_media(file_id, in_memory=True)
+        return file.getvalue()
+
 
 async def set_command_menus(bot: ReqBot) -> None:
     """Show /start to everyone and the admin commands to admins only."""
@@ -61,7 +72,6 @@ async def set_command_menus(bot: ReqBot) -> None:
     admin = public + [
         {"command": "stats", "description": "Users and bot status"},
         {"command": "broadcast", "description": "Reply to a message to send it to all users"},
-        {"command": "cancel", "description": "Stop the running broadcast"},
     ]
     await bot.api.call("setMyCommands", commands=public)
     for admin_id in bot.cfg.admins:
@@ -75,9 +85,6 @@ async def set_command_menus(bot: ReqBot) -> None:
 
 async def run(cfg: Config) -> int:
     """Run the bot until it is stopped. Returns the process exit code."""
-    from .handlers import register_handlers
-    from .web import start_web_server
-
     bot = ReqBot(cfg)
     register_handlers(bot)
     web_runner = None
@@ -86,16 +93,24 @@ async def run(cfg: Config) -> int:
     try:
         # Start the health check first so the hosting platform sees the service as up.
         if cfg.web_server:
-            web_runner = await start_web_server(bot, cfg.port)
+            web_runner = await start_health_server(bot, cfg.port)
         if cfg.ping_url:
             bot.spawn(self_ping(cfg.ping_url, cfg.ping_interval))
             log.info("Keep-alive on: visiting %s every %ds.", cfg.ping_url, cfg.ping_interval)
-        await bot.db.connect()
-        log.info("Connected to MongoDB (database %r).", cfg.db_name)
         await bot.api.open()
         await bot.start()
         me = bot.me
         log.info("Bot @%s is online (v%s).", me.username, __version__)
+
+        # Users come from MongoDB and the log channel backup; either one is enough.
+        await bot.users.start()
+        log.info(
+            "%d users loaded · MongoDB: %s · log channel backup: %s",
+            bot.users.count(), bot.users.mongo_status, "on" if bot.users.backup else "off",
+        )
+        await bot.users.save()  # store what was merged right away
+        bot.spawn(bot.users.run_forever(cfg.backup_interval))
+
         await set_command_menus(bot)
         await bot.api.send_log(
             cfg.log_channel, f"🤖 <b>@{me.username}</b> started · v{__version__}"
@@ -106,6 +121,11 @@ async def run(cfg: Config) -> int:
     finally:
         log.info("Shutting down…")
         await bot.cancel_background()
+        if bot.users.ready:
+            try:
+                await asyncio.wait_for(bot.users.save(), 20)  # keep the newest users
+            except Exception:
+                log.exception("Could not save the users before shutting down")
         if bot.is_connected:
             try:
                 # A dead connection must not hang the exit, or the host never restarts us.
@@ -115,5 +135,6 @@ async def run(cfg: Config) -> int:
         if web_runner:
             await web_runner.cleanup()
         await bot.api.close()
-        await bot.db.close()
+        if bot.db:
+            await bot.db.close()
     return exit_code

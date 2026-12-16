@@ -1,4 +1,4 @@
-"""A small health-check server for hosts that expect an open port (Koyeb, Render, Heroku…)."""
+"""Health-check HTTP server for hosts that expect an open port (Koyeb, Render, Heroku…)."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING
 
 from aiohttp import web
 
-from . import __version__
+from .. import __version__
 
 if TYPE_CHECKING:
-    from .core import ReqBot
+    from ..app import ReqBot
 
 
-async def start_web_server(bot: ReqBot, port: int) -> web.AppRunner:
+async def start_health_server(bot: ReqBot, port: int) -> web.AppRunner:
     async def health(_: web.Request) -> web.Response:
         return web.json_response(
             {
